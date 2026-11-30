@@ -64,7 +64,7 @@ try {
     "微软 Copilot", "GitHub Copilot", "Gemini", "Apple Intelligence",
     "其他国内 AI", "其他国外 AI", "Telegram", "Youtube", "Netflix",
     "其他国外流媒体", "BiliBili", "BiliBili 港澳台", "其他国内流媒体",
-    "Steam 下载", "Steam 商店和社区", "米哈游国内", "Hoyoverse 国外", "鹰角网络",
+    "Steam 下载", "Steam 商店和社区", "EA", "米哈游国内", "Hoyoverse 国外", "鹰角网络",
     "微软系统服务", "谷歌系统服务", "Apple 系统服务",
     "微软软件服务", "谷歌软件服务", "Apple 软件服务", "腾讯系软件服务", "UDP 控制",
   ]);
@@ -89,6 +89,8 @@ try {
   assert.deepEqual(groups["UDP 控制"].proxies, ["REJECT"]);
   assert.equal(groups["UDP 控制"]["default-selected"], "REJECT");
   assert.deepEqual(groups["Steam 下载"].proxies, ["DIRECT"]);
+  assert.deepEqual(groups.EA.proxies, ["节点选择", "DIRECT", ...nodeNames]);
+  assert.equal(groups.EA["default-selected"], "节点选择");
   assert.equal(groups.Telegram["default-selected"], "节点选择");
   assert.equal(groups.DeepSeek["default-selected"], "DIRECT");
   assert.equal(groups["腾讯系软件服务"]["default-selected"], "DIRECT");
@@ -103,6 +105,10 @@ try {
   assert.ok(config.rules.includes("RULE-SET,anx-anthropic,Anthropic"));
   assert.ok(providers["anx-steam-download"].payload.includes("+.steamcontent.com"));
   assert.ok(providers["anx-steam-web"].payload.includes("+.steamcommunity.com"));
+  for (const domain of ["+.ea.com", "+.origin.com", "+.battlefield.com"]) {
+    assert.ok(providers["anx-ea"].payload.includes(domain));
+  }
+  assert.ok(config.rules.includes("RULE-SET,anx-ea,EA"));
   assert.ok(providers["anx-bili-intl"].payload.includes("+.bilibili.tv"));
   for (const domain of ["+.qq.com", "+.weixin.com", "+.qcloud.com", "+.tencent.com"]) {
     assert.ok(providers["anx-tencent"].payload.includes(domain));
@@ -127,6 +133,7 @@ try {
   assert.equal(config.dns.ipv6, false);
   assert.ok(config.dns.nameserver.every((item) => item.endsWith("#节点选择")));
   assert.deepEqual(config.dns["nameserver-policy"]["rule-set:anx-anthropic"], config.dns.nameserver);
+  assert.deepEqual(config.dns["nameserver-policy"]["rule-set:anx-ea"], config.dns.nameserver);
   assert.deepEqual(config.dns["nameserver-policy"]["rule-set:anx-tencent"],
     config.dns["nameserver-policy"]["rule-set:anx-domains-cn"]);
   assert.ok(config.dns["proxy-server-nameserver"].every((item) => !item.includes("#节点选择")));

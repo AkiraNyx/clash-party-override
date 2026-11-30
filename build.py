@@ -66,6 +66,7 @@ SERVICES = [
         "steamcommunity-a.akamaihd.net.edgesuite.net", "steamuserimages-a.akamaihd.net",
         "steamusercontent-a.akamaihd.net", "steamcdn-a.akamaihd.net",
     )),
+    ("ea", "EA", "foreign", "ea", ()),
     ("mihoyo-cn", "米哈游国内", "cn", "mihoyo-cn", ()),
     ("hoyoverse", "Hoyoverse 国外", "foreign", "hoyoverse", ()),
     ("hypergryph", "鹰角网络", "cn", "", (
