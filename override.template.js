@@ -11,6 +11,16 @@ const options = {
 
 const buildData = /* BUILD_DATA */ null;
 const primaryGroup = "节点选择";
+const gameUdpGroup = "游戏 UDP";
+const gameProcesses = [
+  "r5apex.exe", "r5apex_dx12.exe", "bf6.exe", "BF2042.exe", "cs2.exe",
+  "VALORANT-Win64-Shipping.exe", "TslGame.exe",
+];
+const nativeUdpTypes = new Set(["hysteria", "hysteria2", "tuic", "shadowquic", "sudoku", "openvpn"]);
+const optionalUdpTypes = new Set([
+  "ss", "ssr", "socks5", "vmess", "vless", "snell", "trojan", "wireguard",
+  "gost-relay", "mieru", "anytls", "masque", "trusttunnel", "tailscale", "zerotier", "easytier",
+]);
 const directProviderName = "anx-direct-last";
 const directNameGuard = '.name |= sub("^DIRECT$"; "订阅 · DIRECT")';
 const domesticGroups = new Set([
@@ -19,6 +29,7 @@ const domesticGroups = new Set([
 ]);
 const groupEmoji = {
   "节点选择": "🚀",
+  [gameUdpGroup]: "🕹️",
   "广告拦截": "🛑",
   "QUIC 控制": "⚡",
   "UDP 控制": "🛡️",
@@ -120,10 +131,12 @@ function withGroupIcon(group) {
 }
 
 function buildGroups(config, services, rules) {
-  const nodeNames = new Set((config.proxies ?? []).map((proxy) => proxy.name));
+  const proxies = config.proxies ?? [];
+  const nodeNames = new Set(proxies.map((proxy) => proxy.name));
   const managedGroupNames = new Set(services.map(([, group]) => group));
   managedGroupNames.delete("DIRECT");
   managedGroupNames.add(primaryGroup);
+  managedGroupNames.add(gameUdpGroup);
   managedGroupNames.add("QUIC 控制");
   managedGroupNames.add("UDP 控制");
   managedGroupNames.add("BiliBili 港澳台");
@@ -150,6 +163,10 @@ function buildGroups(config, services, rules) {
     const candidates = domesticGroups.has(name) ? ["DIRECT", primaryGroup] : [primaryGroup, "DIRECT"];
     groups.set(name, { ...selector(name, [...candidates, ...nodeNames]), use: sourceProviderNames });
   }
+  const gameUdpNodes = proxies
+    .filter(({ type, udp }) => nativeUdpTypes.has(type) || (udp === true && optionalUdpTypes.has(type)))
+    .map(({ name }) => name);
+  groups.set(gameUdpGroup, selector(gameUdpGroup, [...gameUdpNodes, "REJECT", "DIRECT"]));
   groups.set("广告拦截", selector("广告拦截", ["REJECT", "PASS"]));
   groups.set("QUIC 控制", selector("QUIC 控制", ["PASS", "REJECT"]));
   groups.set("UDP 控制", selector("UDP 控制", ["REJECT"]));
@@ -194,6 +211,10 @@ function buildRules(services) {
     ...["127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
       "169.254.0.0/16", "224.0.0.0/4"].map((cidr) => `IP-CIDR,${cidr},DIRECT,no-resolve`),
   );
+  const gameProcessMatch = gameProcesses.map((name) => `(PROCESS-NAME,${name})`).join(",");
+  const gameUdpMatch = `AND,((NETWORK,UDP),(OR,(${gameProcessMatch})))`;
+  // 选中的出口如果被内核判定不支持 UDP，就在进入后续规则前拒绝。
+  rules.push(`${gameUdpMatch},${gameUdpGroup}`, `${gameUdpMatch},REJECT`);
   for (const [names, policy] of services) {
     let match = domainMatch(names);
     if (policy === "Apple 系统服务") {

@@ -60,7 +60,7 @@ try {
   assert.equal(config["proxy-groups"][0].name, "节点选择");
   const groupNames = config["proxy-groups"].map(({ name }) => name);
   assert.deepEqual(groupNames, [
-    "节点选择", "广告拦截", "QUIC 控制", "OpenAI", "Anthropic", "DeepSeek",
+    "节点选择", "游戏 UDP", "广告拦截", "QUIC 控制", "OpenAI", "Anthropic", "DeepSeek",
     "微软 Copilot", "GitHub Copilot", "Gemini", "Apple Intelligence",
     "其他国内 AI", "其他国外 AI", "Telegram", "Youtube", "Netflix",
     "其他国外流媒体", "BiliBili", "BiliBili 港澳台", "其他国内流媒体",
@@ -86,6 +86,8 @@ try {
   assert.deepEqual(groups.BiliBili.proxies, ["DIRECT", "BiliBili 港澳台"]);
   assert.deepEqual(groups["广告拦截"].proxies, ["REJECT", "PASS"]);
   assert.deepEqual(groups["QUIC 控制"].proxies, ["PASS", "REJECT"]);
+  assert.deepEqual(groups["游戏 UDP"].proxies, [...nodeNames, "REJECT", "DIRECT"]);
+  assert.equal(groups["游戏 UDP"]["default-selected"], nodeNames[0]);
   assert.deepEqual(groups["UDP 控制"].proxies, ["REJECT"]);
   assert.equal(groups["UDP 控制"]["default-selected"], "REJECT");
   assert.deepEqual(groups["Steam 下载"].proxies, ["DIRECT"]);
@@ -123,7 +125,15 @@ try {
   assert.ok(!config.rules.some((rule) => rule.includes("old.example")));
   assert.deepEqual(config.rules.filter((rule) => rule.startsWith("MATCH,")), ["MATCH,节点选择"]);
   assert.deepEqual(config.rules.slice(-2), ["MATCH,节点选择", "NETWORK,UDP,UDP 控制"]);
-  const order = ["anx-ads", "QUIC 控制", "anx-other-ai-cn", "anx-other-ai-foreign",
+  const gameUdpRule = config.rules.find((rule) => rule.endsWith(",游戏 UDP"));
+  assert.match(gameUdpRule, /^AND,\(\(NETWORK,UDP\),\(OR,/);
+  assert.deepEqual([...gameUdpRule.matchAll(/\(PROCESS-NAME,([^)]+)\)/g)].map(([, name]) => name), [
+    "r5apex.exe", "r5apex_dx12.exe", "bf6.exe", "BF2042.exe", "cs2.exe",
+    "VALORANT-Win64-Shipping.exe", "TslGame.exe",
+  ]);
+  assert.equal(config.rules[config.rules.indexOf(gameUdpRule) + 1],
+    gameUdpRule.replace(/游戏 UDP$/, "REJECT"));
+  const order = ["游戏 UDP", "anx-ads", "QUIC 控制", "anx-other-ai-cn", "anx-other-ai-foreign",
     "anx-bili-intl", "anx-iqiyi-intl", "anx-media-foreign", "anx-bilibili", "anx-media-cn",
     "anx-steam-download", "anx-steam-web", "anx-tencent", "anx-domains-foreign", "anx-domains-cn",
     "anx-ip-foreign", "anx-ip-cn"];
@@ -149,7 +159,19 @@ try {
   assert.deepEqual(proxiesOnly.proxies, orderedProxies);
   validate(proxiesOnly, "proxies-only");
 
+  const udpChoices = evaluate(source, { proxies: [
+    { ...proxy, name: "TCP-only", udp: false },
+    { name: "native-UDP", type: "hysteria2", server: "127.0.0.1", port: 443, password: "test" },
+    { ...proxy, name: "explicit-UDP" },
+    { name: "other-direct", type: "direct", udp: true },
+  ] })["proxy-groups"].find(({ name }) => name === "游戏 UDP");
+  assert.deepEqual(udpChoices.proxies, ["native-UDP", "explicit-UDP", "REJECT", "DIRECT"]);
+  assert.equal(udpChoices["default-selected"], "native-UDP");
+
   const providerOnly = evaluate(source, providerProfile);
+  const providerOnlyGameUdp = providerOnly["proxy-groups"].find(({ name }) => name === "游戏 UDP");
+  assert.deepEqual(providerOnlyGameUdp.proxies, ["REJECT", "DIRECT"]);
+  assert.equal(providerOnlyGameUdp["default-selected"], "REJECT");
   assert.equal(providerOnly["proxy-groups"][0].name, "节点选择");
   assert.equal(providerOnly["proxy-groups"][0]["include-all"], undefined);
   assert.deepEqual(providerOnly["proxy-groups"][0].proxies, []);

@@ -19,6 +19,12 @@
 
 `腾讯系软件服务` 使用 MetaCubeX 的 `tencent` 规则集，默认直连，可手选代理。腾讯 AI、音乐、视频中已有专用规则的域名优先进入对应分组。腾讯云共享域名也在这份规则集的范围内。
 
+## 游戏 UDP
+
+Windows 开启 TUN 并允许 Mihomo 识别进程时，`游戏 UDP` 处理 Apex Legends、Battlefield 6、Battlefield 2042、Counter-Strike 2、VALORANT 和 PUBG 游戏进程的 UDP 流量。局域网直连、IPv6 拦截和启用的 DNS 守卫先于游戏 UDP 规则匹配。游戏的 TCP 仍按现有规则分流。
+
+默认使用订阅配置 `proxies` 中第一个支持 UDP 的节点，也可以手选 `DIRECT` 或 `REJECT`。`proxy-providers` 的节点由内核运行时载入，无法在生成配置时筛选。配置中没有可识别的 UDP 节点时，默认选择 `REJECT`。
+
 ## DNS 与 IPv6 验收
 
 - 仅当校园网或局域网确实需要解析内部域名时，在文件开头的 `localDnsPolicy` 明确写入域名与授权解析器。常见本地后缀有空应答兜底。校园网地址 `172.172.255.20/32` 直接使用 IPv4 规则。
