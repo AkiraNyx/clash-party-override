@@ -85,7 +85,8 @@ SERVICES = [
     ("apple-system", "Apple 系统服务", "foreign", "apple-update itunes", (
         "+.apps.apple.com", "+.push.apple.com",
     )),
-    ("microsoft", "微软软件服务", "foreign", "microsoft github onedrive azure xbox", ()),
+    ("github", "GitHub", "foreign", "github", ()),
+    ("microsoft", "微软软件服务", "foreign", "microsoft onedrive azure xbox", ()),
     ("google", "谷歌软件服务", "foreign", "google", ()),
     ("apple-software", "Apple 软件服务", "foreign", "icloud apple-music apple-tvplus", ()),
     ("apple", "Apple 软件服务", "foreign", "apple", ()),

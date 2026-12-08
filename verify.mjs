@@ -66,7 +66,7 @@ try {
     "其他国外流媒体", "BiliBili", "BiliBili 港澳台", "其他国内流媒体",
     "Steam 下载", "Steam 商店和社区", "EA", "米哈游国内", "Hoyoverse 国外", "鹰角网络",
     "微软系统服务", "谷歌系统服务", "Apple 系统服务",
-    "微软软件服务", "谷歌软件服务", "Apple 软件服务", "腾讯系软件服务", "UDP 控制",
+    "GitHub", "微软软件服务", "谷歌软件服务", "Apple 软件服务", "腾讯系软件服务", "UDP 控制",
   ]);
   const routedGroups = config.rules.map((rule) => rule.split(",").filter((item) => item !== "no-resolve").at(-1))
     .filter((name) => groups[name] && name !== "节点选择")
@@ -93,6 +93,7 @@ try {
   assert.deepEqual(groups["Steam 下载"].proxies, ["DIRECT"]);
   assert.deepEqual(groups.EA.proxies, ["节点选择", "DIRECT", ...nodeNames]);
   assert.equal(groups.EA["default-selected"], "节点选择");
+  assert.equal(groups.GitHub["default-selected"], "节点选择");
   assert.equal(groups.Telegram["default-selected"], "节点选择");
   assert.equal(groups.DeepSeek["default-selected"], "DIRECT");
   assert.equal(groups["腾讯系软件服务"]["default-selected"], "DIRECT");
@@ -111,6 +112,9 @@ try {
     assert.ok(providers["anx-ea"].payload.includes(domain));
   }
   assert.ok(config.rules.includes("RULE-SET,anx-ea,EA"));
+  for (const domain of ["+.github.com", "+.githubusercontent.com", "+.ghcr.io"]) {
+    assert.ok(providers["anx-github"].payload.includes(domain));
+  }
   assert.ok(providers["anx-bili-intl"].payload.includes("+.bilibili.tv"));
   for (const domain of ["+.qq.com", "+.weixin.com", "+.qcloud.com", "+.tencent.com"]) {
     assert.ok(providers["anx-tencent"].payload.includes(domain));
@@ -133,9 +137,10 @@ try {
   ]);
   assert.equal(config.rules[config.rules.indexOf(gameUdpRule) + 1],
     gameUdpRule.replace(/游戏 UDP$/, "REJECT"));
-  const order = ["游戏 UDP", "anx-ads", "QUIC 控制", "anx-other-ai-cn", "anx-other-ai-foreign",
+  const order = ["游戏 UDP", "anx-ads", "QUIC 控制", "anx-github-copilot", "anx-other-ai-cn", "anx-other-ai-foreign",
     "anx-bili-intl", "anx-iqiyi-intl", "anx-media-foreign", "anx-bilibili", "anx-media-cn",
-    "anx-steam-download", "anx-steam-web", "anx-tencent", "anx-domains-foreign", "anx-domains-cn",
+    "anx-steam-download", "anx-steam-web", "RULE-SET,anx-github,GitHub", ",微软软件服务",
+    "anx-tencent", "anx-domains-foreign", "anx-domains-cn",
     "anx-ip-foreign", "anx-ip-cn"];
   const positions = order.map((item) => config.rules.findIndex((rule) => rule.includes(item)));
   assert.ok(positions.every((position, i) => position >= 0 && (!i || position > positions[i - 1])));
@@ -144,6 +149,7 @@ try {
   assert.ok(config.dns.nameserver.every((item) => item.endsWith("#节点选择")));
   assert.deepEqual(config.dns["nameserver-policy"]["rule-set:anx-anthropic"], config.dns.nameserver);
   assert.deepEqual(config.dns["nameserver-policy"]["rule-set:anx-ea"], config.dns.nameserver);
+  assert.deepEqual(config.dns["nameserver-policy"]["rule-set:anx-github"], config.dns.nameserver);
   assert.deepEqual(config.dns["nameserver-policy"]["rule-set:anx-tencent"],
     config.dns["nameserver-policy"]["rule-set:anx-domains-cn"]);
   assert.ok(config.dns["proxy-server-nameserver"].every((item) => !item.includes("#节点选择")));
