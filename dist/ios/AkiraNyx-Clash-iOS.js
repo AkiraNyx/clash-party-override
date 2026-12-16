@@ -177,7 +177,7 @@ function domainMatch(names) {
 }
 
 function buildRules(services) {
-  const rules = ["IP-CIDR6,::/0,REJECT,no-resolve"];
+  const rules = [];
   if (options.enableDnsGuard) {
     for (const cidr of options.allowedDnsIPv4) {
       if (!/^\d{1,3}(?:\.\d{1,3}){3}\/\d{1,2}$/.test(cidr)) {
@@ -188,6 +188,9 @@ function buildRules(services) {
     rules.push("DST-PORT,53/853,REJECT");
   }
   rules.push(
+    "IP-CIDR6,fd7a:115c:a1e0::/48,DIRECT,no-resolve",
+    "IP-CIDR6,::/0,REJECT,no-resolve",
+    "IP-CIDR,100.64.0.0/10,DIRECT,no-resolve",
     "IP-CIDR,172.172.255.20/32,DIRECT,no-resolve",
     "DOMAIN,localhost,DIRECT",
     "DOMAIN-SUFFIX,lan,DIRECT",

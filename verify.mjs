@@ -124,7 +124,11 @@ try {
   assert.ok(appleSystemRule.includes("RULE-SET,anx-apple-system"));
   assert.match(appleSystemRule, /\(NOT,\(\(.*RULE-SET,anx-apple-software/);
   assert.ok(providers["anx-telegram-ip"].payload.every((entry) => !entry.includes(":")));
-  assert.equal(config.rules[0], "IP-CIDR6,::/0,REJECT,no-resolve");
+  assert.deepEqual(config.rules.slice(0, 3), [
+    "IP-CIDR6,fd7a:115c:a1e0::/48,DIRECT,no-resolve",
+    "IP-CIDR6,::/0,REJECT,no-resolve",
+    "IP-CIDR,100.64.0.0/10,DIRECT,no-resolve",
+  ]);
   assert.ok(config.rules.includes("IP-CIDR,172.172.255.20/32,DIRECT,no-resolve"));
   assert.ok(!config.rules.some((rule) => rule.includes("old.example")));
   assert.deepEqual(config.rules.filter((rule) => rule.startsWith("MATCH,")), ["MATCH,节点选择"]);
@@ -228,7 +232,11 @@ try {
     .replace("localDnsPolicy: {}", 'localDnsPolicy: { "example.lan": "192.168.1.53" }'), {
     proxies: [proxy],
   });
-  assert.equal(guard.rules[2], "DST-PORT,53/853,REJECT");
+  assert.deepEqual(guard.rules.slice(0, 3), [
+    "AND,((DST-PORT,53/853),(IP-CIDR,192.168.1.53/32,no-resolve)),DIRECT",
+    "DST-PORT,53/853,REJECT",
+    "IP-CIDR6,fd7a:115c:a1e0::/48,DIRECT,no-resolve",
+  ]);
   assert.deepEqual(Object.keys(guard.dns["nameserver-policy"]).slice(0, 2), ["example.lan", "localhost"]);
   validate(guard, "dns-guard");
   await verifyRuntime(core, (profile) => evaluate(source, profile), directory);
