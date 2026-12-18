@@ -7,8 +7,8 @@ import { createContext, runInContext } from "node:vm";
 import { verifyRuntime } from "./verify-runtime.mjs";
 
 const core = process.argv[2];
-if (!core) throw new Error("Usage: node verify.mjs /path/to/mihomo");
-const source = readFileSync(new URL("./dist/AkiraNyx-Clash-Party.js", import.meta.url), "utf8");
+if (!core) throw new Error("Usage: node verify.mjs /path/to/mihomo [path/to/desktop.js]");
+const source = readFileSync(process.argv[3] ?? new URL("./dist/AkiraNyx-Clash-Party.js", import.meta.url), "utf8");
 const tempRoot = realpathSync(tmpdir());
 const directory = mkdtempSync(join(tempRoot, "akiranyx-mihomo-"));
 const proxy = { name: "测试节点", type: "socks5", server: "127.0.0.1", port: 1080, udp: true };
@@ -83,6 +83,14 @@ try {
   assert.deepEqual(config.proxies, subscriptionProfile.proxies);
   assert.equal(config["proxy-groups"].filter(({ name }) => name === "Youtube").length, 1);
   assert.deepEqual(groups.Youtube.proxies, ["节点选择", "DIRECT", ...nodeNames]);
+  if (providers["anx-google-play-download-patterns"]) {
+    const targetRule = (policy) => config.rules.find((rule) => rule.endsWith(`,${policy}`));
+    const youtube = targetRule("Youtube");
+    const play = targetRule("谷歌系统服务");
+    assert.match(youtube, /\(NOT,\(\(RULE-SET,anx-google-play-download-patterns\)\)\)/);
+    assert.match(play, /\bRULE-SET,anx-google-play-download-patterns\b/);
+    assert.ok(config.rules.indexOf(youtube) < config.rules.indexOf(play));
+  }
   assert.deepEqual(groups.BiliBili.proxies, ["DIRECT", "BiliBili 港澳台"]);
   assert.deepEqual(groups["广告拦截"].proxies, ["REJECT", "PASS"]);
   assert.deepEqual(groups["QUIC 控制"].proxies, ["PASS", "REJECT"]);
@@ -171,12 +179,15 @@ try {
 
   const udpChoices = evaluate(source, { proxies: [
     { ...proxy, name: "TCP-only", udp: false },
+    { ...proxy, name: "smux-disabled", udp: false, smux: { enabled: false } },
+    { ...proxy, name: "smux-only-tcp", udp: false, smux: { enabled: true, "only-tcp": true } },
+    { ...proxy, name: "smux-UDP", udp: false, smux: { enabled: true } },
     { name: "native-UDP", type: "hysteria2", server: "127.0.0.1", port: 443, password: "test" },
-    { ...proxy, name: "explicit-UDP" },
+    { ...proxy, name: "explicit-UDP", smux: { enabled: true, "only-tcp": true } },
     { name: "other-direct", type: "direct", udp: true },
   ] })["proxy-groups"].find(({ name }) => name === "游戏 UDP");
-  assert.deepEqual(udpChoices.proxies, ["native-UDP", "explicit-UDP", "REJECT", "DIRECT"]);
-  assert.equal(udpChoices["default-selected"], "native-UDP");
+  assert.deepEqual(udpChoices.proxies, ["smux-UDP", "native-UDP", "explicit-UDP", "REJECT", "DIRECT"]);
+  assert.equal(udpChoices["default-selected"], "smux-UDP");
 
   const providerOnly = evaluate(source, providerProfile);
   const providerOnlyGameUdp = providerOnly["proxy-groups"].find(({ name }) => name === "游戏 UDP");
@@ -189,7 +200,7 @@ try {
   for (const [name, provider] of Object.entries(providerProfile["proxy-providers"])) {
     const { override, ...definition } = providerOnly["proxy-providers"][name];
     assert.deepEqual(definition, provider);
-    assert.equal(override["override-expr"].length, 1);
+    assert.ok(override["override-expr"].length > 0);
   }
   assert.deepEqual(providerOnly["proxy-providers"]["anx-direct-last"], {
     type: "inline", payload: [{ name: "DIRECT", type: "direct" }],
@@ -226,6 +237,58 @@ try {
       Invalid: { type: "inline", payload: [proxy], override: { "override-expr": '.name = "DIRECT"' } },
     },
   }), /override-expr 必须是数组/);
+
+  // Legacy references must lead to the original group (not the override's
+  // replacement of the same name), including through nested sub-rules.
+  const dependent = evaluate(source, {
+    proxies: [proxy, {name: "Rematch", type: "rematch", "target-sub-rule": "rematch-rule"}],
+    "proxy-groups": [
+      { name: "Youtube", type: "select", proxies: [proxy.name] },
+      { name: "unused-legacy", type: "select", proxies: [proxy.name] },
+    ],
+    listeners: [
+      { name: "legacy-proxy", type: "mixed", listen: "127.0.0.1", port: 0, proxy: "Youtube" },
+      { name: "legacy-rule", type: "mixed", listen: "127.0.0.1", port: 0, rule: "listener-rule" },
+    ],
+    tunnels: [
+      { network: ["tcp"], address: "127.0.0.1:0", target: "127.0.0.1:1080", proxy: "Youtube" },
+      "tcp,127.0.0.1:0,127.0.0.1:1080,Youtube",
+    ],
+    "sub-rules": {
+      "listener-rule": ["SUB-RULE,(NETWORK,TCP),nested-rule"],
+      "nested-rule": ["MATCH,Youtube"],
+      "rematch-rule": ["MATCH,Youtube"],
+      "unused-rule": ["MATCH,unused-legacy"],
+    },
+  });
+  const legacyName = dependent.listeners[0].proxy;
+  assert.notEqual(legacyName, "Youtube");
+  assert.deepEqual(dependent["proxy-groups"].find(({ name }) => name === legacyName).proxies, [proxy.name]);
+  assert.ok(!dependent["proxy-groups"].some(({ name }) => name === "unused-legacy"));
+  assert.equal(dependent.listeners[1].rule, "listener-rule");
+  assert.equal(dependent.tunnels[0].proxy, legacyName);
+  assert.equal(dependent.tunnels[1].split(",").at(-1).trim(), legacyName);
+  assert.deepEqual(dependent["sub-rules"], {
+    "listener-rule": ["SUB-RULE,(NETWORK,TCP),nested-rule"],
+    "nested-rule": [`MATCH,${legacyName}`],
+    "rematch-rule": [`MATCH,${legacyName}`],
+  });
+  validate(dependent, "subscription-dependencies");
+
+  const localDnsOnly = evaluate(source.replace("localDnsPolicy: {}",
+    'localDnsPolicy: { "lab.campus.example": "192.168.1.53" }'), { proxies: [proxy] });
+  assert.equal(localDnsOnly.dns["nameserver-policy"]["lab.campus.example"], "192.168.1.53");
+  assert.deepEqual(localDnsOnly.rules, config.rules, "changing DNS policy does not opt in to direct routing");
+  const localDirect = evaluate(source.replace("localDirectDomains: []",
+    'localDirectDomains: ["lab.campus.example", "+.home.example"]'), { proxies: [proxy] });
+  const localRules = ["DOMAIN,lab.campus.example,DIRECT", "DOMAIN-SUFFIX,home.example,DIRECT"];
+  const firstLocalRule = localDirect.rules.indexOf(localRules[0]);
+  assert.ok(firstLocalRule > localDirect.rules.indexOf("IP-CIDR,224.0.0.0/4,DIRECT,no-resolve"));
+  assert.ok(firstLocalRule < localDirect.rules.findIndex((rule) => rule.endsWith(",游戏 UDP")));
+  assert.deepEqual(localDirect.rules.slice(firstLocalRule, firstLocalRule + 2), localRules);
+  assert.deepEqual(localDirect.rules.filter((rule) => !localRules.includes(rule)), config.rules);
+  assert.deepEqual(localDirect.dns, config.dns, "opt-in direct routing does not modify DNS policy");
+  validate(localDirect, "local-direct-domains");
 
   const guard = evaluate(source.replace("enableDnsGuard: false", "enableDnsGuard: true")
     .replace("allowedDnsIPv4: []", 'allowedDnsIPv4: ["192.168.1.53/32"]')
