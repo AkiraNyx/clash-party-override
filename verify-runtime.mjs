@@ -59,20 +59,52 @@ async function waitForGroup(child, port, path, expected) {
   throw new Error(`Mihomo group did not become ready: ${lastError.message}`);
 }
 
-async function requestThroughProxy(port, targetPort) {
+async function proxyRequest(port, host, targetPort, path = "/", timeout = 3000) {
   const response = await new Promise((resolve, reject) => {
     const request = http.get({
-      hostname: "127.0.0.1", port, path: `http://review.invalid:${targetPort}/`,
-      headers: { Host: `review.invalid:${targetPort}` },
+      hostname: "127.0.0.1", port, path: `http://${host}:${targetPort}${path}`,
+      headers: { Host: `${host}:${targetPort}` },
     }, resolve);
     request.on("error", reject);
-    request.setTimeout(3000, () => request.destroy(new Error("Direct request timed out")));
+    request.setTimeout(timeout, () => request.destroy(new Error(`${host}${path} timed out`)));
   });
   response.setEncoding("utf8");
   let body = "";
   for await (const chunk of response) body += chunk;
-  assert.equal(response.statusCode, 200, `Direct request returned HTTP ${response.statusCode}`);
+  return { statusCode: response.statusCode, body };
+}
+
+async function requestThroughProxy(port, targetPort) {
+  const { statusCode, body } = await proxyRequest(port, "review.invalid", targetPort);
+  assert.equal(statusCode, 200, `Direct request returned HTTP ${statusCode}`);
   return body;
+}
+
+async function waitForForwarding(child, port, targetPort) {
+  // The controller can answer before Mihomo accepts traffic through the tunnel.
+  const deadline = performance.now() + 5000;
+  let lastFailure;
+  while (performance.now() < deadline) {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      throw new Error("Mihomo exited before forwarding was ready");
+    }
+    try {
+      const { statusCode, body } = await proxyRequest(port, "ready.invalid", targetPort, "/ready",
+        Math.max(1, Math.ceil(deadline - performance.now())));
+      if (statusCode === 502) {
+        lastFailure = "HTTP 502";
+      } else {
+        assert.equal(statusCode, 200, `Readiness probe returned HTTP ${statusCode}`);
+        assert.equal(body, "forwarding-ready", "Readiness probe did not reach the local fixture");
+        return;
+      }
+    } catch (error) {
+      if (error.code !== "ECONNREFUSED") throw error;
+      lastFailure = error.code;
+    }
+    await delay(50);
+  }
+  throw new Error(`Mihomo forwarding did not become ready: ${lastFailure}`);
 }
 
 export async function verifyRuntime(core, applyOverride, directory) {
@@ -81,8 +113,12 @@ export async function verifyRuntime(core, applyOverride, directory) {
   let upstreamHits = 0;
   let logs = "";
   const target = http.createServer((request, response) => {
-    directHits++;
     response.setHeader("Connection", "close");
+    if (request.url === "/ready") {
+      response.end("forwarding-ready");
+      return;
+    }
+    directHits++;
     response.end("direct-target-reached");
   });
   const upstream = net.createServer((socket) => {
@@ -119,8 +155,8 @@ export async function verifyRuntime(core, applyOverride, directory) {
       mode: "rule", "log-level": "info", "mixed-port": mixedPort,
       "bind-address": "127.0.0.1", "external-controller": `127.0.0.1:${apiPort}`,
       dns: { enable: false }, tun: { enable: false }, profile: { "store-selected": false },
-      hosts: { "review.invalid": "127.0.0.1" },
-      rules: ["DOMAIN,review.invalid,节点选择", "MATCH,REJECT"],
+      hosts: { "ready.invalid": "127.0.0.1", "review.invalid": "127.0.0.1" },
+      rules: ["DOMAIN,ready.invalid,DIRECT", "DOMAIN,review.invalid,节点选择", "MATCH,REJECT"],
     });
     const configFile = join(directory, "runtime.yaml");
     writeFileSync(configFile, JSON.stringify(config));
@@ -136,6 +172,7 @@ export async function verifyRuntime(core, applyOverride, directory) {
       renamedDirect, renamedDirect, renamedDirect, "DIRECT"];
     await waitForGroup(child, apiPort, groupPath, expected);
     assert.equal(config["proxy-groups"][0].use.length, 5);
+    await waitForForwarding(child, mixedPort, targetPort);
     await api(apiPort, groupPath, "PUT", { name: "DIRECT" });
     assert.equal((await api(apiPort, groupPath)).now, "DIRECT");
     assert.match(await requestThroughProxy(mixedPort, targetPort), /direct-target-reached/);
