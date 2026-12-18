@@ -4,39 +4,63 @@ on:
   schedule:
     - cron: '17 2 * * *'
   workflow_dispatch:
+    inputs:
+      allow_telegram_shrink:
+        description: Confirm an intentional reduction of Telegram's authorized IPv4 coverage
+        type: boolean
+        default: false
+  pull_request:
   push:
     paths:
       - build.py
+      - build-ios.py
+      - test_build.py
       - override.template.js
-      - verify.mjs
-      - verify-runtime.mjs
+      - verify*.mjs
+      - dist/**
       - .github/workflows/build.yml
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: clash-party-override
-  cancel-in-progress: false
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  build:
-    if: github.event_name == 'schedule' || github.ref_name == github.event.repository.default_branch
+  validate:
+    if: github.event_name == 'pull_request' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     env:
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      ALLOW_TELEGRAM_SHRINK: ${{ github.event_name == 'workflow_dispatch' && inputs.allow_telegram_shrink }}
       MIHOMO_VERSION: v1.19.32
       MIHOMO_SHA256: 306f81e723e60ce6b828899a6fe83e1d00e9ecefb2dc8d4d849312a5bc00efdc
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      patch_sha256: ${{ steps.package.outputs.patch_sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Generate the override
-        run: python3 build.py
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Set the candidate output directory
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            printf 'CANDIDATE_DIST=%s\n' "$RUNNER_TEMP/candidate-dist" >> "$GITHUB_ENV"
+          else
+            printf 'CANDIDATE_DIST=%s\n' "$GITHUB_WORKSPACE/dist" >> "$GITHUB_ENV"
+          fi
+      - name: Test the rule-data builder
+        run: python3 -m unittest -q test_build
       - name: Cache Mihomo validation archive
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/mihomo.gz
           key: mihomo-${{ runner.os }}-${{ runner.arch }}-${{ env.MIHOMO_SHA256 }}
-      - name: Validate with Mihomo
+      - name: Verify and unpack the pinned Mihomo binary
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -48,7 +72,7 @@ jobs:
             printf '%s  %s\n' "$MIHOMO_SHA256" "$archive" | sha256sum "$@" -c -
           }
           if [[ ! -f "$archive" ]] || ! verify_archive --status; then
-            if ! curl -fsSL --connect-timeout 10 --max-time 45 \
+            if ! curl -fsSL --retry 2 --connect-timeout 10 --max-time 45 \
                 "https://github.com/MetaCubeX/mihomo/releases/download/$MIHOMO_VERSION/$asset" \
                 -o "$archive" || ! verify_archive --status; then
               echo 'Trying the GitHub release API for the Mihomo archive'
@@ -59,15 +83,144 @@ jobs:
           verify_archive
           gzip -dc "$archive" > "$core"
           chmod +x "$core"
-          node verify.mjs "$core"
-      - name: Publish changed output
+      - name: Generate desktop and iOS candidates
         run: |
           set -euo pipefail
-          git add -- dist/AkiraNyx-Clash-Party.js
+          desktop="$CANDIDATE_DIST/AkiraNyx-Clash-Party.js"
+          args=(--output "$desktop" --source-lock "$CANDIDATE_DIST/source-lock.json")
+          if [[ "$GITHUB_EVENT_NAME" == pull_request && -f dist/source-lock.json ]]; then
+            args=(--output "$desktop" --replay-sources dist/source-lock.json)
+          elif [[ "$ALLOW_TELEGRAM_SHRINK" == true ]]; then
+            args+=(--allow-telegram-shrink)
+          fi
+          python3 build.py "${args[@]}"
+          python3 build-ios.py "$RUNNER_TEMP/mihomo" --desktop "$desktop" \
+            --output "$CANDIDATE_DIST/ios" \
+            --rule-base-url "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$DEFAULT_BRANCH/dist/ios/rules"
+      - name: Test routing and runtime with Mihomo
+        run: node verify.mjs "$RUNNER_TEMP/mihomo" "$CANDIDATE_DIST/AkiraNyx-Clash-Party.js"
+      - name: Check committed and generated distributable scripts and MRS files
+        run: |
+          set -euo pipefail
+          check_dist() {
+            node --input-type=module - "$1" "$RUNNER_TEMP/mihomo" <<'JS'
+          import assert from 'node:assert/strict';
+          import { spawnSync } from 'node:child_process';
+          import { createHash } from 'node:crypto';
+          import { existsSync, readFileSync } from 'node:fs';
+          import { join } from 'node:path';
+          import { Script } from 'node:vm';
+
+          const [dist, core] = process.argv.slice(2);
+          const desktop = join(dist, 'AkiraNyx-Clash-Party.js');
+          const ios = join(dist, 'ios', 'AkiraNyx-Clash-iOS.js');
+          const check = filename => {
+            const profile = new Script(readFileSync(filename, 'utf8') + `
+              ;JSON.stringify(main({proxies: [{name:'fixture', type:'socks5', server:'127.0.0.1', port:1080}]}))
+            `, {filename}).runInNewContext({}, {timeout: 15_000});
+            const config = JSON.parse(profile);
+            assert.equal(config['proxy-groups'][0].name, '节点选择', filename);
+            assert.ok(config.rules.some(rule => rule.startsWith('MATCH,')), filename);
+            return config;
+          };
+          check(desktop);
+          assert.ok(readFileSync(ios).length <= (1 << 20), `${ios}: exceeds import limit`);
+          const providers = check(ios)['rule-providers'];
+          const root = join(dist, 'ios', 'rules');
+          const manifest = join(root, 'versions.json');
+          const version = existsSync(manifest) ? JSON.parse(readFileSync(manifest, 'utf8'))[0] : null;
+          if (existsSync(manifest)) assert.match(version, /^[a-f0-9]{64}$/);
+          const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
+          const digests = {};
+          for (const [name, behavior] of [['anx-domains-cn', 'domain'], ['anx-domains-foreign', 'domain'], ['anx-ip-foreign', 'ipcidr']]) {
+            const provider = providers[name];
+            assert.equal(provider.type, 'http', name);
+            assert.equal(provider.format, 'mrs', name);
+            assert.equal(provider.behavior, behavior, name);
+            const url = new URL(provider.url);
+            const file = `${name}.mrs`;
+            assert.equal(url.protocol, 'https:', name);
+            assert.ok(url.pathname.endsWith(`/dist/ios/rules/${version ? version + '/' : ''}${file}`), name);
+            const local = join(root, version ?? '', file);
+            const bytes = readFileSync(local);
+            if (version) assert.deepEqual(bytes, readFileSync(join(root, file)), file);
+            digests[file] = sha256(bytes);
+            const decoded = spawnSync(core, ['convert-ruleset', behavior, 'mrs', local, '/dev/null'],
+              {encoding: 'utf8', timeout: 30_000});
+            assert.equal(decoded.status, 0, `${local}: ${decoded.error ?? ''}\n${decoded.stderr}`);
+          }
+          if (version) assert.equal(version, sha256(JSON.stringify(digests)));
+          console.log(`${dist}: desktop/iOS script smoke tests and all three iOS MRS decodes passed`);
+          JS
+          }
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            check_dist dist
+          fi
+          check_dist "$CANDIDATE_DIST"
+      - name: Package the validated changes
+        if: github.event_name != 'pull_request'
+        id: package
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git add -A -- dist/
           if git diff --cached --quiet; then
+            echo 'Validated both platforms; no distributable files changed.' >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
+          bundle="$RUNNER_TEMP/validated-dist"
+          mkdir -p "$bundle"
+          git diff --cached --no-ext-diff --no-color --no-renames --full-index --binary -- dist/ > "$bundle/dist.patch"
+          printf '%s\n' "$GITHUB_SHA" > "$bundle/source-sha"
+          read -r digest _ < <(sha256sum "$bundle/dist.patch")
+          printf 'patch_sha256=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+      - name: Upload the exact validated patch
+        if: steps.package.outputs.patch_sha256 != ''
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: validated-dist-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/validated-dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: validate
+    if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && needs.validate.outputs.artifact_id != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+      - name: Fetch the validated artifact from this run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.validate.outputs.artifact_id }}
+          path: ${{ runner.temp }}/validated-dist/
+          digest-mismatch: error
+      - name: Commit and push only the validated dist changes
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          PATCH_SHA256: ${{ needs.validate.outputs.patch_sha256 }}
+        run: |
+          set -euo pipefail
+          bundle="$RUNNER_TEMP/validated-dist"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(cat "$bundle/source-sha")" = "$GITHUB_SHA"
+          printf '%s  %s\n' "$PATCH_SHA256" "$bundle/dist.patch" | sha256sum -c -
+          git apply --index "$bundle/dist.patch"
+          git diff --cached --quiet -- . ':(exclude)dist/**'
           git -c user.name='github-actions[bot]' \
             -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-            commit -m 'Refresh Clash Party rules'
-          git push
+            commit -m 'Refresh Clash override rules'
+          target="refs/heads/$DEFAULT_BRANCH"
+          tip=$(git ls-remote --exit-code --refs origin "$target")
+          if [[ "$tip" != "$GITHUB_SHA"$'\t'"$target" ]]; then
+            echo 'The default branch advanced; this older build was not published.' | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git push origin "HEAD:$target"
+          printf 'Published desktop and iOS from `%s`.\n' "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
