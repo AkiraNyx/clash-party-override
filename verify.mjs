@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { createContext, runInContext } from "node:vm";
 import { verifyRuntime } from "./verify-runtime.mjs";
 
 const core = process.argv[2];
-if (!core) throw new Error("Usage: node verify.mjs /path/to/mihomo [path/to/desktop.js]");
+if (!core) throw new Error("Usage: node verify.mjs /path/to/mihomo [path/to/desktop.js] [path/to/ios.js]");
 const source = readFileSync(process.argv[3] ?? new URL("./dist/AkiraNyx-Clash-Party.js", import.meta.url), "utf8");
 const tempRoot = realpathSync(tmpdir());
 const directory = mkdtempSync(join(tempRoot, "akiranyx-mihomo-"));
@@ -38,6 +38,62 @@ function evaluate(script, profile) {
   return JSON.parse(runInContext(
     `${script}\nJSON.stringify(main(${JSON.stringify(profile)}))`, context, { timeout: 30000 },
   ));
+}
+
+// Exercise the generated main() for both platforms without fetching iOS providers.
+function verifyRuleReplacement(script) {
+  const clean = evaluate(script, { proxies: [proxy] });
+  const chain = { ...proxy, name: "Chain", "dialer-proxy": "dialer-group" };
+  const rematch = { name: "Rematch", type: "rematch", "target-sub-rule": "rematch-rule" };
+  const namedRematch = { name: "Named", type: "rematch", "target-rematch-name": "keep-name" };
+  const result = evaluate(script, {
+    proxies: [proxy, chain, rematch, namedRematch],
+    "proxy-providers": {
+      source: { type: "inline", payload: [{ ...rematch, name: "Inline", "target-rematch-name": "keep-marker" }] },
+    },
+    "proxy-groups": [
+      { name: "Youtube", type: "select", proxies: [proxy.name] },
+      { name: "dialer-group", type: "select", proxies: ["Youtube"] },
+      { name: "only-used-by-old-rules", type: "select", proxies: [proxy.name] },
+    ],
+    listeners: [
+      { name: "explicit-proxy", type: "mixed", listen: "127.0.0.1", port: 0, proxy: "Youtube" },
+      { name: "rule-listener", type: "mixed", listen: "127.0.0.1", port: 0, rule: "listener-rule" },
+    ],
+    tunnels: [
+      { network: ["tcp"], address: "127.0.0.1:0", target: "127.0.0.1:1080", proxy: "Youtube" },
+      "tcp,127.0.0.1:0,127.0.0.1:1080,Youtube",
+    ],
+    rules: ["SUB-RULE,(NETWORK,TCP),listener-rule", "MATCH,REJECT"],
+    "sub-rules": {
+      "listener-rule": ["SUB-RULE,(NETWORK,TCP),nested-rule"],
+      "nested-rule": ["RULE-SET,old-provider,only-used-by-old-rules"],
+      "rematch-rule": ["MATCH,only-used-by-old-rules"],
+    },
+    "rule-providers": { "old-provider": oldProvider, "anx-domains-cn": oldProvider },
+  });
+  // Same-name collisions must yield the exact built-in definition, including the
+  // version-bound MRS URL on iOS. Nothing from the former routing tree survives.
+  assert.deepEqual(result.rules, clean.rules);
+  assert.deepEqual(result["rule-providers"], clean["rule-providers"]);
+  assert.equal(Object.hasOwn(result, "sub-rules"), false);
+  const [fixedListener, ruleListener] = result.listeners;
+  assert.deepEqual(ruleListener, { name: "rule-listener", type: "mixed", listen: "127.0.0.1", port: 0 });
+  assert.deepEqual(result.proxies, [proxy, chain, { ...rematch, "target-sub-rule": "" }, namedRematch]);
+  assert.deepEqual(result["proxy-providers"].source.payload, [
+    { ...rematch, name: "Inline", "target-sub-rule": "", "target-rematch-name": "keep-marker" },
+  ]);
+
+  const byName = new Map(result["proxy-groups"].map((group) => [group.name, group]));
+  const originalYoutube = fixedListener.proxy;
+  assert.notEqual(originalYoutube, "Youtube");
+  assert.deepEqual(byName.get(originalYoutube)?.proxies, [proxy.name]);
+  assert.deepEqual(byName.get(chain["dialer-proxy"])?.proxies, [originalYoutube]);
+  assert.ok(!byName.has("only-used-by-old-rules"));
+  assert.equal(result.tunnels[0].proxy, originalYoutube);
+  assert.equal(result.tunnels[1].split(",").at(-1).trim(), originalYoutube);
+  assert.deepEqual(evaluate(script, result), result, "reapplying the same override is idempotent");
+  return result;
 }
 
 function validate(config, name) {
@@ -107,7 +163,7 @@ try {
   assert.equal(groups["腾讯系软件服务"]["default-selected"], "DIRECT");
   assert.deepEqual(groups["腾讯系软件服务"].proxies, ["DIRECT", "节点选择", ...nodeNames]);
   assert.equal(groups["腾讯系软件服务"]["include-all"], undefined);
-  assert.deepEqual(providers["old-provider"], oldProvider);
+  assert.equal(Object.hasOwn(providers, "old-provider"), false);
   for (const host of ["anthropic.com.cdn.cloudflare.net", "anthropic.auth0.com",
     "anthropic-com.ghost.io", "browser-intake-us5-datadoghq.com"]) {
     assert.ok(providers["anx-anthropic"].payload.includes(host));
@@ -238,42 +294,21 @@ try {
     },
   }), /override-expr 必须是数组/);
 
-  // Legacy references must lead to the original group (not the override's
-  // replacement of the same name), including through nested sub-rules.
-  const dependent = evaluate(source, {
-    proxies: [proxy, {name: "Rematch", type: "rematch", "target-sub-rule": "rematch-rule"}],
-    "proxy-groups": [
-      { name: "Youtube", type: "select", proxies: [proxy.name] },
-      { name: "unused-legacy", type: "select", proxies: [proxy.name] },
-    ],
-    listeners: [
-      { name: "legacy-proxy", type: "mixed", listen: "127.0.0.1", port: 0, proxy: "Youtube" },
-      { name: "legacy-rule", type: "mixed", listen: "127.0.0.1", port: 0, rule: "listener-rule" },
-    ],
-    tunnels: [
-      { network: ["tcp"], address: "127.0.0.1:0", target: "127.0.0.1:1080", proxy: "Youtube" },
-      "tcp,127.0.0.1:0,127.0.0.1:1080,Youtube",
-    ],
-    "sub-rules": {
-      "listener-rule": ["SUB-RULE,(NETWORK,TCP),nested-rule"],
-      "nested-rule": ["MATCH,Youtube"],
-      "rematch-rule": ["MATCH,Youtube"],
-      "unused-rule": ["MATCH,unused-legacy"],
-    },
-  });
-  const legacyName = dependent.listeners[0].proxy;
-  assert.notEqual(legacyName, "Youtube");
-  assert.deepEqual(dependent["proxy-groups"].find(({ name }) => name === legacyName).proxies, [proxy.name]);
-  assert.ok(!dependent["proxy-groups"].some(({ name }) => name === "unused-legacy"));
-  assert.equal(dependent.listeners[1].rule, "listener-rule");
-  assert.equal(dependent.tunnels[0].proxy, legacyName);
-  assert.equal(dependent.tunnels[1].split(",").at(-1).trim(), legacyName);
-  assert.deepEqual(dependent["sub-rules"], {
-    "listener-rule": ["SUB-RULE,(NETWORK,TCP),nested-rule"],
-    "nested-rule": [`MATCH,${legacyName}`],
-    "rematch-rule": [`MATCH,${legacyName}`],
-  });
-  validate(dependent, "subscription-dependencies");
+  validate(verifyRuleReplacement(source), "subscription-rule-replacement");
+  if (process.argv[4]) {
+    const ios = verifyRuleReplacement(readFileSync(process.argv[4], "utf8"));
+    // Test the same MRS bytes offline, not the previous files from the public URL.
+    for (const [name, provider] of Object.entries(ios["rule-providers"])) {
+      if (provider.type !== "http") continue;
+      assert.equal(provider.format, "mrs");
+      const [version, filename] = new URL(provider.url).pathname.split("/").slice(-2);
+      assert.match(version, /^[a-f0-9]{64}$/);
+      assert.equal(filename, name + ".mrs");
+      copyFileSync(join(dirname(process.argv[4]), "rules", version, filename), join(directory, filename));
+      ios["rule-providers"][name] = { type: "file", behavior: provider.behavior, format: "mrs", path: "./" + filename };
+    }
+    validate(ios, "ios-subscription-rule-replacement");
+  }
 
   const localDnsOnly = evaluate(source.replace("localDnsPolicy: {}",
     'localDnsPolicy: { "lab.campus.example": "192.168.1.53" }'), { proxies: [proxy] });
