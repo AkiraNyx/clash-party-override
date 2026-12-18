@@ -26,6 +26,8 @@ const optionalUdpTypes = new Set([
 const directProviderName = "anx-direct-last";
 const builtinProxyNames = new Set(["DIRECT", "REJECT", "REJECT-DROP", "COMPATIBLE", "PASS", "PASS-RULE", "GLOBAL"]);
 const directNameGuard = '.name |= sub("^DIRECT$"; "订阅 · DIRECT")';
+// Applied after the source provider's expressions, including on future refreshes.
+const rematchRuleGuard = '(select(.type == "rematch" and has("target-sub-rule")) | .target-sub-rule) = ""';
 const domesticGroups = new Set([
   "DeepSeek", "其他国内 AI", "BiliBili", "其他国内流媒体",
   "Steam 下载", "米哈游国内", "鹰角网络", "腾讯系软件服务",
@@ -150,8 +152,10 @@ function prepareProxyInputs(config, managedGroupNames) {
       ? `.name = ${JSON.stringify(providerPrefixes[index])} + .name` : reservedNameGuard;
     const last = expressions[expressions.length - 1];
     // Run after the source's fixed fields and expressions; do not append again when reapplied.
-    const guarded = last === guard ? expressions
-      : [...(last === directNameGuard || last === reservedNameGuard ? expressions.slice(0, -1) : expressions), guard];
+    const sourceExpressions = [guard, directNameGuard, reservedNameGuard].includes(last)
+      ? expressions.slice(0, -1) : expressions;
+    const guarded = sourceExpressions[sourceExpressions.length - 1] === rematchRuleGuard
+      ? [...sourceExpressions, guard] : [...sourceExpressions, rematchRuleGuard, guard];
     providers.set(name, { ...provider, override: { ...override, "override-expr": guarded } });
   }
   const sourceProviderNames = [...providers.keys()];
@@ -340,35 +344,7 @@ function preserveSubscriptionReferences(config, groups, proxyInputs) {
   const used = new Set([...managed.keys(), ...original.keys(), ...proxies.map(({ name }) => name)]);
   const retained = new Map();
   const groupAliases = new Map();
-  const originalSubRules = config["sub-rules"] ?? {};
-  const subRules = new Map();
   let nextAlias = 1;
-
-  function retainSubRule(name) {
-    if (!Object.hasOwn(originalSubRules, name) || subRules.has(name)) return;
-    // Mark before traversing nested sub-rules; Mihomo validates the rule graph.
-    subRules.set(name, []);
-    const rules = originalSubRules[name].map((rule) => {
-      // Follow Mihomo's ParseRulePayload: logic and regex take the final
-      // component; MATCH has no payload; ordinary rules allow trailing parameters.
-      const parts = rule.split(",");
-      const type = parts[0].trim().toUpperCase();
-      const logicOrRegex = ["NOT", "OR", "AND", "SUB-RULE", "DOMAIN-REGEX",
-        "PROCESS-NAME-REGEX", "PROCESS-PATH-REGEX"].includes(type);
-      const targetIndex = type === "MATCH" ? 1 : logicOrRegex ? parts.length - 1 : 2;
-      if (targetIndex < 1 || targetIndex >= parts.length) return rule;
-      const target = parts[targetIndex].trim();
-      if (type === "SUB-RULE") {
-        retainSubRule(target);
-        return rule;
-      }
-      const rewritten = retainOutbound(target);
-      if (rewritten === target) return rule;
-      parts[targetIndex] = rewritten;
-      return parts.join(",");
-    });
-    subRules.set(name, rules);
-  }
 
   function retainOutbound(name) {
     if (!name) return name;
@@ -410,7 +386,11 @@ function preserveSubscriptionReferences(config, groups, proxyInputs) {
   }
 
   function rewriteNode(node) {
-    if (node.type === "rematch") retainSubRule(node["target-sub-rule"]);
+    // Mihomo requires a target on rematch nodes. An explicit empty sub-rule
+    // clears the selector and reruns the generated main rules.
+    if (node.type === "rematch" && Object.hasOwn(node, "target-sub-rule")) {
+      node = { ...node, "target-sub-rule": "" };
+    }
     return rewriteReference(node, "dialer-proxy");
   }
 
@@ -425,8 +405,8 @@ function preserveSubscriptionReferences(config, groups, proxyInputs) {
     return [name, result];
   }));
   const listeners = config.listeners?.map((listener) => {
-    retainSubRule(listener.rule);
-    return rewriteReference(listener, "proxy");
+    const { rule, ...inbound } = listener;
+    return rewriteReference(inbound, "proxy");
   });
   const tunnels = config.tunnels?.map((tunnel) => {
     if (typeof tunnel !== "string") return rewriteReference(tunnel, "proxy");
@@ -459,7 +439,7 @@ function preserveSubscriptionReferences(config, groups, proxyInputs) {
 
   return {
     groups: allGroups, proxies: rewrittenProxies, proxyProviders: rewrittenProviders,
-    listeners, tunnels, ntp, subRules: Object.fromEntries(subRules),
+    listeners, tunnels, ntp,
   };
 }
 
@@ -468,13 +448,6 @@ function main(config) {
     throw new Error("缺少订阅配置或内联数据，请使用构建后的覆写文件");
   }
   const { providers: ruleProviders, services, bootstrap } = buildData;
-  const existingRuleProviders = config["rule-providers"] ?? {};
-  for (const [name, provider] of Object.entries(ruleProviders)) {
-    if (Object.hasOwn(existingRuleProviders, name)
-        && JSON.stringify(existingRuleProviders[name]) !== JSON.stringify(provider)) {
-      throw new Error(`订阅规则集名称与覆写冲突：${name}`);
-    }
-  }
   const rules = buildRules(services);
   const proxyInputs = prepareProxyInputs(config, getManagedGroupNames(services));
   const { groups } = buildGroups(config, services, rules, proxyInputs);
@@ -488,8 +461,8 @@ function main(config) {
   if (references.listeners) config.listeners = references.listeners;
   if (references.tunnels) config.tunnels = references.tunnels;
   if (references.ntp) config.ntp = references.ntp;
-  if (config["sub-rules"]) config["sub-rules"] = references.subRules;
-  config["rule-providers"] = { ...existingRuleProviders, ...ruleProviders };
+  delete config["sub-rules"];
+  config["rule-providers"] = { ...ruleProviders };
   config.rules = rules;
   config.dns = dns;
   return config;
