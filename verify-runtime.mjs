@@ -228,7 +228,9 @@ export async function verifyRuntime(core, applyOverride, directory) {
       "bind-address": "127.0.0.1", "external-controller": `127.0.0.1:${apiPort}`,
       dns: { enable: false }, tun: { enable: false }, profile: { "store-selected": false },
       hosts: { "ready.invalid": "127.0.0.1", "review.invalid": "127.0.0.1" },
-      rules: ["DOMAIN,ready.invalid,DIRECT", "DOMAIN,review.invalid,节点选择", "MATCH,REJECT"],
+      // A stale provider target would hit this test-only reject sentinel instead of the main rules.
+      "sub-rules": { "stale-provider-sub": ["MATCH,REJECT"] },
+      rules: ["REMATCH-NAME,refreshed-main,DIRECT", "DOMAIN,ready.invalid,DIRECT", "DOMAIN,review.invalid,节点选择", "MATCH,REJECT"],
     });
     const configFile = join(directory, "runtime.yaml");
     writeFileSync(configFile, JSON.stringify(config));
@@ -308,6 +310,18 @@ export async function verifyRuntime(core, applyOverride, directory) {
     await verifyRoute("DIRECT", [], false);
     await verifyRoute(updated[5], [fileSecond]);
     await verifyRoute(updated[6], [fileFirst]);
+    // External file providers can refresh after main() returns. Route through a new rematch
+    // whose source target would hit the reject sentinel unless the provider guard clears it.
+    writeFileSync(nodesFile, JSON.stringify({ proxies: [{
+      type: "rematch", name: "Refresh-rematch", "target-rematch-name": "refreshed-main",
+      "target-sub-rule": "stale-provider-sub",
+    }] }));
+    await api(apiPort, providerPath(primary.use[0]), "PUT");
+    const members = (await api(apiPort, groupPath)).all;
+    const refreshed = members.filter((name) => name.endsWith("Refresh-rematch"));
+    assert.equal(refreshed.length, 1);
+    await verifyRoute(refreshed[0], []);
+    console.log("runtime: provider-refreshed rematch used the main rules");
     console.log("runtime: readiness, ordered unique selectors, nested subscription relay, DIRECT and provider refresh passed");
   } catch (error) {
     throw new Error(`${error.message}\n${logs}`, { cause: error });

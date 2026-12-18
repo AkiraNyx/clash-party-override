@@ -3,7 +3,7 @@
 ## 桌面：Clash Party
 
 1. 在「覆写」页通过 [桌面版 Raw URL](https://raw.githubusercontent.com/AkiraNyx/clash-party-override/main/dist/AkiraNyx-Clash-Party.js) 导入远程覆写，或下载该文件后导入为本地覆写。在目标订阅的「编辑信息」中选用该覆写，代理模式选「规则」。
-2. 本覆写会重建代理组并替换订阅自带的分流规则。关闭会与它冲突的额外规则编辑或其他覆写，并关闭客户端内置的「DNS 覆写」。在运行时配置确认 `rules` 和 `dns` 生效。
+2. 本覆写彻底替换订阅的分流规则：`rules` 和 `rule-providers` 全部由脚本生成，订阅的 `sub-rules` 一律删除，同名规则集也不合并。关闭会与它冲突的额外规则编辑或其他覆写，并关闭客户端内置的「DNS 覆写」。在运行时配置确认 `rules` 和 `dns` 生效。
 3. 国外 DoH 使用 `节点选择`。首次启用前，确认该组选中可用的代理节点，并验证代理尚未连接时，引导 DoH 能直连。初始候选为 `https://223.5.5.5/dns-query`，可用文件开头的 `bootstrapDoH` 替换为经验证的 IPv4 HTTPS DNS 端点。
 4. B 站默认直连。先在 `BiliBili 港澳台` 手选适用节点，再把 `BiliBili` 切到该组。广告默认拦截，QUIC 默认继续分流。没有匹配到支持 UDP 的出口时，由 `UDP 控制` 拒绝剩余 UDP。
 
@@ -12,6 +12,8 @@
 在 iOS Clash 中通过 [iOS 专用 Raw URL](https://raw.githubusercontent.com/AkiraNyx/clash-party-override/main/dist/ios/AkiraNyx-Clash-iOS.js) 导入脚本覆写，应用到目标订阅后选「规则」模式。不要导入桌面脚本：其体积超过 iOS 版构建检查采用的 1 MiB URL 导入限制，而且含 Windows 进程规则。
 
 首次应用时，内核需要能从脚本内的 HTTPS 地址下载三个 MRS 规则文件。若规则集加载报错，检查网络是否能访问这些地址，再刷新覆写；仅下载 JS 并不等于离线可用。已经安装旧版脚本的设备需刷新脚本后，才会使用与该脚本版本绑定的规则文件。
+
+桌面和 iOS 的规则替换方式相同：监听器不再指定旧子规则，`rematch` 节点原先指向子规则的目标改回主规则。`proxy-providers` 是节点来源，不是规则集，会保留；脚本重建代理组时，也会保留监听器指定的出口、节点 `dialer-proxy` 等仍依赖的订阅组。仅被旧规则引用的组不会保留。
 
 ## 更新与个人设置
 
