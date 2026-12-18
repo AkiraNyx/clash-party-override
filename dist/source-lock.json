@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "geo_commit": "725a031cddf169efd8b336cf7e2ade7d58f375d1",
+  "sources": {
+    "geosite.dat": "4bcc438ebd2a3508b99279bb384add33247c9138b20d88dc79aac8bdd0fb5ab9",
+    "geoip.dat": "ccffaf79d3d76e0474ebdf5c9abc33cd6912f68a22898abddf32c8c063f0eeef",
+    "telegram-cidr.txt": "3ecd072cedf72eceee6961b18a51e37f905d5ce4a656a5d24cf5fea63e6ec651"
+  },
+  "telegram_base64": "OTEuMTA4LjU2LjAvMjIKOTEuMTA4LjQuMC8yMgo5MS4xMDguOC4wLzIyCjkxLjEwOC4xNi4wLzIyCjkxLjEwOC4xMi4wLzIyCjE0OS4xNTQuMTYwLjAvMjAKOTEuMTA1LjE5Mi4wLzIzCjkxLjEwOC4yMC4wLzIyCjE4NS43Ni4xNTEuMC8yNAoyMDAxOmIyODpmMjNkOjovNDgKMjAwMTpiMjg6ZjIzZjo6LzQ4CjIwMDE6NjdjOjRlODo6LzQ4CjIwMDE6YjI4OmYyM2M6Oi80OAoyYTBhOmYyODA6Oi8zMgo=",
+  "bootstrap": "https://223.5.5.5/dns-query"
+}
