@@ -40,6 +40,21 @@ function evaluate(script, profile) {
   ));
 }
 
+function checkMagicDNS(config, resolver) {
+  const suffix = "+.ts.net";
+  const rule = "DOMAIN-SUFFIX,ts.net,DIRECT";
+  const expected = resolver ? 1 : 0;
+  assert.equal(config.dns["nameserver-policy"][suffix], resolver);
+  assert.equal(config.dns["fake-ip-filter"].filter((name) => name === suffix).length, expected);
+  assert.equal(config.rules.filter((item) => item === rule).length, expected);
+  if (resolver) {
+    const position = config.rules.indexOf(rule);
+    assert.ok(position > config.rules.indexOf("IP-CIDR,100.64.0.0/10,DIRECT,no-resolve"));
+    assert.ok(position < config.rules.findIndex((item) => item.endsWith(",游戏 UDP")));
+    assert.ok(position < config.rules.indexOf("MATCH,节点选择"));
+  }
+}
+
 // Exercise the generated main() for both platforms without fetching iOS providers.
 function verifyRuleReplacement(script) {
   const clean = evaluate(script, { proxies: [proxy] });
@@ -229,6 +244,15 @@ try {
   }
   assert.equal(config.dns.enable, true);
   assert.equal(config.dns.ipv6, false);
+  checkMagicDNS(config, "100.100.100.100");
+  const disabled = evaluate(source.replace("enableTailscaleMagicDNS = true", "enableTailscaleMagicDNS = false"),
+    subscriptionProfile);
+  checkMagicDNS(disabled, undefined);
+  assert.deepEqual(config.rules.filter((rule) => rule !== "DOMAIN-SUFFIX,ts.net,DIRECT"), disabled.rules);
+  const custom = evaluate(source.replace("localDnsPolicy: {}", 'localDnsPolicy: { "+.ts.net": "192.0.2.53" }')
+    .replace("localDirectDomains: []", 'localDirectDomains: ["+.ts.net"]'), subscriptionProfile);
+  checkMagicDNS(custom, "192.0.2.53");
+  assert.deepEqual(custom.rules, config.rules);
   assert.ok(config.dns.nameserver.every((item) => item.endsWith("#节点选择")));
   assert.deepEqual(config.dns["nameserver-policy"]["rule-set:anx-anthropic"], config.dns.nameserver);
   assert.deepEqual(config.dns["nameserver-policy"]["rule-set:anx-ea"], config.dns.nameserver);
@@ -312,6 +336,9 @@ try {
   validate(verifyRuleReplacement(source), "subscription-rule-replacement");
   if (process.argv[4]) {
     const ios = verifyRuleReplacement(readFileSync(process.argv[4], "utf8"));
+    checkMagicDNS(ios, undefined);
+    assert.ok(ios.rules.includes("IP-CIDR,100.64.0.0/10,DIRECT,no-resolve"));
+    assert.ok(ios.rules.includes("IP-CIDR6,fd7a:115c:a1e0::/48,DIRECT,no-resolve"));
     // Test the same MRS bytes offline, not the previous files from the public URL.
     for (const [name, provider] of Object.entries(ios["rule-providers"])) {
       if (provider.type !== "http") continue;
@@ -350,7 +377,8 @@ try {
     "DST-PORT,53/853,REJECT",
     "IP-CIDR6,fd7a:115c:a1e0::/48,DIRECT,no-resolve",
   ]);
-  assert.deepEqual(Object.keys(guard.dns["nameserver-policy"]).slice(0, 2), ["example.lan", "localhost"]);
+  assert.deepEqual(Object.keys(guard.dns["nameserver-policy"]).slice(0, 3), ["example.lan", "+.ts.net", "localhost"]);
+  checkMagicDNS(guard, "100.100.100.100");
   validate(guard, "dns-guard");
   await verifyRuntime(core, (profile) => evaluate(source, profile), directory);
 } finally {

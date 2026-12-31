@@ -21,7 +21,13 @@ BUILD_DATA = re.compile(r"^const buildData = (.+);$", re.MULTILINE)
 VERSION = re.compile("[0-9a-f]{64}")
 
 
-def without_windows_game_rules(source):
+def without_desktop_rules(source):
+    # iOS Clash cannot assume the separate Tailscale VPN is active.
+    # Older desktop artifacts predate the optional MagicDNS block.
+    if "// BEGIN desktop MagicDNS" in source or "// END desktop MagicDNS" in source:
+        source, count = re.subn(r"(?ms)^// BEGIN desktop MagicDNS\n.*?^// END desktop MagicDNS\n\n", "", source)
+        if count != 1:
+            raise ValueError("Expected one complete desktop MagicDNS block")
     for pattern in (
         r"(?ms)^const gameUdpGroup = .*?(?=^const directProviderName = )",
         r"(?m)^  \[gameUdpGroup\]: [^\n]+\n",
@@ -51,7 +57,7 @@ def render(desktop, mihomo, base_url):
     if len(declarations) != 1:
         raise ValueError("Expected one desktop build-data declaration")
     data = json.loads(declarations[0])
-    source = without_windows_game_rules(desktop)
+    source = without_desktop_rules(desktop)
     rules = {}
     with TemporaryDirectory(prefix="clash-ios-") as directory:
         staging = Path(directory)

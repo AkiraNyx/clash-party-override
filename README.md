@@ -43,6 +43,8 @@ Windows 开启 TUN 并允许 Mihomo 识别进程时，`游戏 UDP` 处理 Apex L
 ## DNS 与 IPv6 验收
 
 - Tailnet 节点的 `100.64.0.0/10` 与 `fd7a:115c:a1e0::/48` 直连，适用于 SSH 等连接。IPv6 例外排在通用 IPv6 拦截之前，使用 Tailnet 地址需要设备已连接 Tailscale。
+- 桌面版默认将 `ts.net` 及其子域排除在 Fake-IP 之外，由本机 Tailscale 的 [MagicDNS 解析器](https://tailscale.com/docs/reference/quad100)（`100.100.100.100`）解析并直连。`localDnsPolicy` 中已有的同名解析器优先。Windows 可用 `Resolve-DnsName` 查询设备全名，核对结果是否为 Tailscale 中的设备地址。
+- 未使用 Tailscale 或只需匹配自己的 Tailnet 时，可在本地桌面脚本中把 `enableTailscaleMagicDNS` 设为 `false`，再按需将自己的后缀加入 `localDnsPolicy` 和 `localDirectDomains`。个人后缀只保存在本地。iOS 版保留原有网段直连，不启用这项域名策略，因为 [iOS 通常只能同时运行一个 VPN](https://tailscale.com/docs/reference/faq/other-vpns)。
 - 仅当校园网或局域网确实需要解析内部域名时，在文件开头的 `localDnsPolicy` 明确写入域名与授权解析器。如果应用通过主机名连接，且需要让明确授权的内部域名直连，也要加入 `localDirectDomains`：裸域名只匹配该名称，`+.campus.example` 匹配该域及其子域。常见本地后缀有空应答兜底。校园网地址 `172.172.255.20/32` 直接使用 IPv4 规则。
 - `enableDnsGuard` 默认关闭。确认 Windows DNS 接管、TUN 设置和浏览器安全 DNS 后再启用。若需直连本地 DNS，将它的 IPv4 CIDR 填进 `allowedDnsIPv4`。这项守卫拦截进入内核的 53、853 端口连接。
 - 通过客户端设置关闭 IPv6，并测试 IPv6 拦截。浏览器侧限制 WebRTC 非代理 UDP，再用实际经过代理的浏览器验证 DNS 和 WebRTC。规则文件只控制进入 Mihomo 的连接。

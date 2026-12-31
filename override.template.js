@@ -11,6 +11,21 @@ const options = {
   allowedDnsIPv4: [],
 };
 
+// BEGIN desktop MagicDNS
+// 桌面端通过本机 Tailscale 解析并直连 ts.net。未使用 Tailscale 时可设为 false。
+const enableTailscaleMagicDNS = true;
+if (enableTailscaleMagicDNS) {
+  const suffix = "+.ts.net";
+  const matchesSuffix = (value) => typeof value === "string" && value.toLowerCase() === suffix;
+  if (!Object.keys(options.localDnsPolicy).some(matchesSuffix)) {
+    options.localDnsPolicy[suffix] = "100.100.100.100";
+  }
+  if (Array.isArray(options.localDirectDomains) && !options.localDirectDomains.some(matchesSuffix)) {
+    options.localDirectDomains.push(suffix);
+  }
+}
+// END desktop MagicDNS
+
 const buildData = /* BUILD_DATA */ null;
 const primaryGroup = "节点选择";
 const gameUdpGroup = "游戏 UDP";
