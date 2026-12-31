@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "geo_commit": "4f81db400b04d08fc61fe1c525f1cc432fc00fb7",
+  "geo_commit": "b6397c21ee7b05fe430dc7263278fba7b6bf5440",
   "sources": {
-    "geosite.dat": "1539862baf6ba6116a7021f47cc1966da4df3f8422f38fb7d17791e81b7a2cd6",
-    "geoip.dat": "ee2eef2e340ee28729eb2a81929e20fc4662a98151f893f1a04bf4b275606ffc",
+    "geosite.dat": "41d0d460a13dbd8f6f5089fecf03f3bf84a82ada050865ec053accb3356dfd84",
+    "geoip.dat": "3886f20a9b8bc0f3e0eddac56b400f6d2a8ea1b31a2537d59e9872ae7826070d",
     "telegram-cidr.txt": "3ecd072cedf72eceee6961b18a51e37f905d5ce4a656a5d24cf5fea63e6ec651"
   },
   "telegram_base64": "OTEuMTA4LjU2LjAvMjIKOTEuMTA4LjQuMC8yMgo5MS4xMDguOC4wLzIyCjkxLjEwOC4xNi4wLzIyCjkxLjEwOC4xMi4wLzIyCjE0OS4xNTQuMTYwLjAvMjAKOTEuMTA1LjE5Mi4wLzIzCjkxLjEwOC4yMC4wLzIyCjE4NS43Ni4xNTEuMC8yNAoyMDAxOmIyODpmMjNkOjovNDgKMjAwMTpiMjg6ZjIzZjo6LzQ4CjIwMDE6NjdjOjRlODo6LzQ4CjIwMDE6YjI4OmYyM2M6Oi80OAoyYTBhOmYyODA6Oi8zMgo=",
