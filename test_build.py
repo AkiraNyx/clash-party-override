@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 import re
 import unittest
 from http.client import IncompleteRead
@@ -79,6 +80,22 @@ def make_geoip():
 
 
 class BuildTests(unittest.TestCase):
+    def test_geo_api_auth_is_limited_to_the_release_ref(self):
+        metadata = json.dumps({"object": {"sha": COMMIT}}).encode()
+        with patch.dict(os.environ, {"GEO_API_TOKEN": "fixture-token"}), \
+             patch.object(build, "urlopen", side_effect=lambda req, timeout: response(metadata)) as opened:
+            self.assertEqual(build.geo_release_commit(), COMMIT)
+            request = opened.call_args.args[0]
+            self.assertEqual(request.get_header("Authorization"), "Bearer fixture-token")
+            self.assertNotIn("Authorization", request.headers)  # Never forward on redirects.
+            for url in (build.TELEGRAM_CIDRS, *(base.format(commit=COMMIT) + "geosite.dat"
+                                               for base in build.GEO_URLS)):
+                build.download([url])
+                self.assertFalse(opened.call_args.args[0].has_header("Authorization"))
+            os.environ["GEO_API_TOKEN"] = ""
+            self.assertEqual(build.geo_release_commit(), COMMIT)
+            self.assertFalse(opened.call_args.args[0].has_header("Authorization"))
+
     def test_download_switches_after_short_read_and_invalid_candidate(self):
         valid = b"expected"
         expected = hashlib.sha256(valid).hexdigest()

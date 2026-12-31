@@ -84,6 +84,8 @@ jobs:
           gzip -dc "$archive" > "$core"
           chmod +x "$core"
       - name: Generate desktop and iOS candidates
+        env:
+          GEO_API_TOKEN: ${{ github.event_name != 'pull_request' && github.token || '' }}
         run: |
           set -euo pipefail
           desktop="$CANDIDATE_DIST/AkiraNyx-Clash-Party.js"

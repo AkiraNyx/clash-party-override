@@ -205,13 +205,28 @@ try {
   ]);
   assert.equal(config.rules[config.rules.indexOf(gameUdpRule) + 1],
     gameUdpRule.replace(/游戏 UDP$/, "REJECT"));
+  // GeoSite can supply both ordinary domains and regexes for the same service.
+  // Match the GitHub policy and its exact providers, never GitHub Copilot.
+  const githubRules = config.rules.filter((rule) => rule.endsWith(",GitHub"));
+  assert.equal(githubRules.length, 1, "Expected one rule targeting GitHub");
+  const [githubRule] = githubRules;
+  if (providers["anx-github-patterns"]) {
+    assert.ok(githubRule.startsWith("OR,("), githubRule);
+    assert.ok(githubRule.includes("(RULE-SET,anx-github)"), githubRule);
+    assert.ok(githubRule.includes("(RULE-SET,anx-github-patterns)"), githubRule);
+  } else {
+    assert.equal(githubRule, "RULE-SET,anx-github,GitHub");
+  }
   const order = ["游戏 UDP", "anx-ads", "QUIC 控制", "anx-github-copilot", "anx-other-ai-cn", "anx-other-ai-foreign",
     "anx-bili-intl", "anx-iqiyi-intl", "anx-media-foreign", "anx-bilibili", "anx-media-cn",
-    "anx-steam-download", "anx-steam-web", "RULE-SET,anx-github,GitHub", ",微软软件服务",
+    "anx-steam-download", "anx-steam-web", githubRule, ",微软软件服务",
     "anx-tencent", "anx-domains-foreign", "anx-domains-cn",
     "anx-ip-foreign", "anx-ip-cn"];
   const positions = order.map((item) => config.rules.findIndex((rule) => rule.includes(item)));
-  assert.ok(positions.every((position, i) => position >= 0 && (!i || position > positions[i - 1])));
+  for (const [i, position] of positions.entries()) {
+    assert.ok(position >= 0, `Missing rule: ${order[i]}`);
+    if (i) assert.ok(position > positions[i - 1], `Expected ${order[i]} after ${order[i - 1]}`);
+  }
   assert.equal(config.dns.enable, true);
   assert.equal(config.dns.ipv6, false);
   assert.ok(config.dns.nameserver.every((item) => item.endsWith("#节点选择")));

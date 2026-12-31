@@ -4,6 +4,7 @@ import argparse
 import base64
 import hashlib
 import json
+import os
 import re
 from http.client import HTTPException
 from ipaddress import IPv4Address, IPv4Network, ip_network, summarize_address_range
@@ -115,7 +116,10 @@ def download(urls, check=None, *, max_bytes=GEO_SIZE_LIMIT):
     failures = []
     for url in urls:
         try:
-            with urlopen(Request(url, headers={"User-Agent": "AkiraNyx-Overwrite/1.0"}), timeout=45) as response:
+            request = Request(url, headers={"User-Agent": "AkiraNyx-Overwrite/1.0"})
+            if url == GEO_HEAD and (token := os.environ.get("GEO_API_TOKEN")):
+                request.add_unredirected_header("Authorization", f"Bearer {token}")
+            with urlopen(request, timeout=45) as response:
                 data = response.read(max_bytes + 1)
                 length = response.headers.get("Content-Length")
                 if length is not None and len(data) != int(length):
