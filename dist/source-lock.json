@@ -1,8 +1,8 @@
 {
   "version": 1,
-  "geo_commit": "b6397c21ee7b05fe430dc7263278fba7b6bf5440",
+  "geo_commit": "7bd0550c88c70afdc5111539c65d9ae71398691c",
   "sources": {
-    "geosite.dat": "41d0d460a13dbd8f6f5089fecf03f3bf84a82ada050865ec053accb3356dfd84",
+    "geosite.dat": "5a8c5a5733c9589b94a93373842d430c219e0f7e050cd753c4db7629548bae68",
     "geoip.dat": "3886f20a9b8bc0f3e0eddac56b400f6d2a8ea1b31a2537d59e9872ae7826070d",
     "telegram-cidr.txt": "3ecd072cedf72eceee6961b18a51e37f905d5ce4a656a5d24cf5fea63e6ec651"
   },
